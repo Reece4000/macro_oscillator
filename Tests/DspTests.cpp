@@ -3,11 +3,9 @@
 #include "stmlib/utils/random.h"
 
 #include <cstring>
-#include <iomanip>
 #include <iostream>
 #include <new>
 #include <random>
-#include <sstream>
 #include <stdexcept>
 #include <vector>
 
@@ -258,82 +256,72 @@ void verifyState()
                  == static_cast<int> (MsegDestination::timbre), "legacy modulation destination changed");
 }
 
-// The number a host reads back from each parameter, in the order they are declared.
-std::vector<float> hostReadings (MacroOscAudioProcessor& processor)
+// Sends every parameter a value anywhere in its range, as a host's automation does, so that
+// switches, choices and other stepped controls land between their steps.
+void setInBetweenValues (MacroOscAudioProcessor& processor, std::mt19937& random)
 {
-    std::vector<float> readings;
+    std::uniform_real_distribution<float> anywhere (0.02f, 0.98f);
     for (auto* parameter : processor.getParameters())
-        if (parameter->isAutomatable())
-            readings.push_back (parameter->getValue());
-    return readings;
-}
-
-// Sets every parameter to a value between the steps of its switch, choice, integer or
-// stepped range, the way a host sends automation.
-void setInBetweenValues (MacroOscAudioProcessor& processor, unsigned int seed)
-{
-    std::mt19937 generator (seed);
-    std::uniform_real_distribution<float> between (0.02f, 0.98f);
-    for (auto* parameter : processor.getParameters())
-        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (parameter); ranged != nullptr && ranged->isAutomatable())
-            ranged->setValueNotifyingHost (between (generator));
+        parameter->setValueNotifyingHost (anywhere (random));
 }
 
 void verifyParameterRoundTrip()
 {
-    // A host reads a parameter back exactly as it was before a state was saved and restored
-    // again, however the parameters were changed in between.
-    for (unsigned int trial = 1; trial <= 6; ++trial)
+    MacroOscAudioProcessor processor;
+    const auto& parameters = processor.getParameters();
+    std::mt19937 random (1);
+    for (int trial = 0; trial < 50; ++trial)
     {
-        MacroOscAudioProcessor processor;
-        setInBetweenValues (processor, 2 * trial);
+        setInBetweenValues (processor, random);
         juce::MemoryBlock saved;
         processor.getStateInformation (saved);
-        // Restore once so the readings start from the plugin's own values.
-        processor.setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
-        const auto before = hostReadings (processor);
+        std::vector<float> before;
+        for (auto* parameter : parameters)
+            before.push_back (parameter->getValue());
 
-        setInBetweenValues (processor, 2 * trial + 1);
+        setInBetweenValues (processor, random);
         processor.setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
-        const auto after = hostReadings (processor);
 
-        std::vector<juce::AudioProcessorParameter*> parameters;
-        for (auto* parameter : processor.getParameters())
-            if (parameter->isAutomatable())
-                parameters.push_back (parameter);
-        std::string unrestored;
-        for (size_t i = 0; i < parameters.size(); ++i)
-            if (! (std::abs (after[i] - before[i]) < 1.0e-4f))
-                unrestored += " [" + parameters[i]->getName (64).toStdString() + "]";
-        require (unrestored.empty(), "parameters did not read back after restore:" + unrestored);
+        juce::String changed;
+        for (int i = 0; i < parameters.size(); ++i)
+            if (std::abs (parameters[i]->getValue() - before[static_cast<size_t> (i)]) > 1.0e-4f)
+                changed << " [" << parameters[i]->getName (64) << "]";
+        require (changed.isEmpty(), "parameters read back differently after a restore:" + changed.toStdString());
     }
 }
 
-// Compatibility: --write-state saves a state in this build's format; --dump-state prints what
-// a file sets, so the output of two builds can be compared.
-void writeStateFile (const juce::File& file)
+// The factory presets, and a file saved by the code that kept raw switch numbers, load as written.
+void verifySavedFiles()
 {
-    MacroOscAudioProcessor processor;
-    setInBetweenValues (processor, 7);
-    require (processor.savePreset (file), "state did not save");
-}
+    const juce::File source (MACRO_OSC_SOURCE_DIR);
+    auto files = source.getChildFile ("Presets").findChildFiles (juce::File::findFiles, false, "*.mosc");
+    require (files.size() == 4, "factory presets missing");
+    files.add (source.getChildFile ("Tests/Fixtures/saved-with-raw-switches.mosc"));
 
-void dumpState (const juce::File& file, const juce::File& output)
-{
-    MacroOscAudioProcessor processor;
-    require (processor.loadPreset (file), "state did not load");
-    std::ostringstream text;
-    text << std::setprecision (9);
-    for (auto* parameter : processor.getParameters())
-        text << parameter->getName (64).toStdString() << '\t' << parameter->getValue() << '\t'
-             << parameter->getCurrentValueAsText().toStdString() << '\n';
-    for (int slot = 0; slot < kMsegSlotCount; ++slot)
-        text << "MSEG " << slot + 1 << " points " << MsegShape::serialise (processor.getMsegPoints (slot)).toStdString() << '\n';
-    juce::MemoryBlock block;
-    processor.getStateInformation (block);
-    if (auto xml = juce::AudioProcessor::getXmlFromBinary (block.getData(), static_cast<int> (block.getSize())))
-        text << xml->toString().toStdString();
-    require (output.replaceWithText (juce::String (text.str())), "dump did not save");
+    std::mt19937 random (2);
+    for (const auto& file : files)
+    {
+        const auto name = file.getFileName().toStdString();
+        const auto xml = juce::parseXML (file);
+        require (xml != nullptr, "could not read " + name);
+
+        MacroOscAudioProcessor processor;
+        setInBetweenValues (processor, random);
+        require (processor.loadPreset (file), "could not load " + name);
+        int count = 0;
+        for (const auto* saved : xml->getChildWithTagNameIterator ("PARAM"))
+        {
+            const auto id = saved->getStringAttribute ("id");
+            const auto expected = static_cast<float> (saved->getDoubleAttribute ("value"));
+            const auto* parameter = processor.getState().getParameter (id);
+            require (parameter != nullptr, name + " has an unknown parameter: " + id.toStdString());
+            require (std::abs (processor.getState().getRawParameterValue (id)->load() - expected) <= 1.0e-5f * std::max (1.0f, std::abs (expected))
+                         && std::abs (parameter->getValue() - parameter->convertTo0to1 (expected)) < 1.0e-5f,
+                     name + " did not restore " + id.toStdString());
+            ++count;
+        }
+        require (count == processor.getParameters().size(), name + " does not cover every parameter");
+    }
 }
 
 void verifyOutputSafety()
@@ -510,16 +498,6 @@ int main (int argc, char** argv)
     {
         if (argc == 2 && juce::String (argv[1]) == "--polyphony")
             return runPolyphonyTests() ? 0 : 1;
-        if (argc == 3 && juce::String (argv[1]) == "--write-state")
-        {
-            writeStateFile (juce::File (argv[2]));
-            return 0;
-        }
-        if (argc == 4 && juce::String (argv[1]) == "--dump-state")
-        {
-            dumpState (juce::File (argv[2]), juce::File (argv[3]));
-            return 0;
-        }
         if ((argc == 3 || argc == 4) && (juce::String (argv[1]) == "--snapshot" || juce::String (argv[1]) == "--snapshot-default"))
         {
             captureEditor (juce::File (argv[2]), juce::String (argv[1]) == "--snapshot-default",
@@ -533,7 +511,8 @@ int main (int argc, char** argv)
         verifyEffectModulation();
         verifyState();
         verifyParameterRoundTrip();
-        std::cout << "PASS: every parameter reads back what it read before a state was saved and restored\n";
+        verifySavedFiles();
+        std::cout << "PASS: every parameter reads the same after a restore, and saved files load as written\n";
         verifyKnobGestures();
         verifyOutputSafety();
         verifyPresets();

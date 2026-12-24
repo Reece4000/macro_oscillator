@@ -22,14 +22,16 @@ juce::NormalisableRange<float> skewedRange (float start, float end, float interv
     return "msegPoints" + juce::String (juce::jlimit (0, kMsegSlotCount - 1, slotIndex) + 1);
 }
 
-// An on/off switch that keeps the value it snaps to. JUCE's AudioParameterBool keeps the raw
-// number a host sends, so a host that sends 0.31 reads 0.31 until a state is restored, and
-// then reads 0. Every other parameter type here already keeps its snapped value.
+// An on/off switch that keeps the value it snaps to, as JUCE's other parameter types do.
+// AudioParameterBool keeps the raw number a host sends, 0.31 say, and the state only 0 or 1.
+// A restore then left the raw number in place if the switch was already on the right side, and
+// wrote 0 or 1 if it wasn't, so the same state could read back as different numbers.
+// AudioParameterBool's own setValue is private, so this can't build on it.
 class SwitchParameter final : public juce::RangedAudioParameter
 {
 public:
-    SwitchParameter (const juce::ParameterID& parameterID, const juce::String& name, bool defaultOn)
-        : RangedAudioParameter (parameterID, name),
+    SwitchParameter (const juce::ParameterID& parameterID, const juce::String& parameterName, bool defaultOn)
+        : RangedAudioParameter (parameterID, parameterName),
           defaultValue (defaultOn ? 1.0f : 0.0f),
           value (defaultValue)
     {

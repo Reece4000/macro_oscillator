@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<MacroOscState msegPoints1="0.000000,0.500000;0.250000,1.000000;0.650000,0.100000;1.000000,0.500000"
+               msegPoints2="0.000000,0.500000;0.250000,1.000000;0.650000,0.100000;1.000000,0.500000"
+               msegPoints3="0.000000,0.500000;0.250000,1.000000;0.650000,0.100000;1.000000,0.500000"
+               presetName="state_saved_by_main">
+  <PARAM id="attack" value="0.2460000067949295"/>
+  <PARAM id="coarse" value="-3.0"/>
+  <PARAM id="color" value="0.7687220573425293"/>
+  <PARAM id="decay" value="1.389000058174133"/>
+  <PARAM id="distortionAmount" value="0.2720804214477539"/>
+  <PARAM id="distortionMix" value="0.04390325769782066"/>
+  <PARAM id="distortionOutput" value="0.7407321929931641"/>
+  <PARAM id="distortionType" value="17.0"/>
+  <PARAM id="filterFrequency" value="460.4124145507812"/>
+  <PARAM id="filterQ" value="22.26626396179199"/>
+  <PARAM id="filterType" value="1.0"/>
+  <PARAM id="fine" value="0.9180001020431519"/>
+  <PARAM id="fmAmount" value="0.4408728778362274"/>
+  <PARAM id="fmRatio" value="14.22800064086914"/>
+  <PARAM id="level" value="1.072000026702881"/>
+  <PARAM id="model" value="4.0"/>
+  <PARAM id="modulation" value="0.3262133598327637"/>
+  <PARAM id="mseg1Amount" value="-44.5"/>
+  <PARAM id="mseg1Destination" value="6.0"/>
+  <PARAM id="mseg1Loop" value="1.0"/>
+  <PARAM id="mseg1Offset" value="-92.90000152587891"/>
+  <PARAM id="mseg1Random" value="93.20000457763672"/>
+  <PARAM id="mseg1Rate" value="2.25"/>
+  <PARAM id="mseg1Sync" value="1.0"/>
+  <PARAM id="mseg2Amount" value="58.30000305175781"/>
+  <PARAM id="mseg2Destination" value="12.0"/>
+  <PARAM id="mseg2Loop" value="0.0"/>
+  <PARAM id="mseg2Offset" value="-32.5"/>
+  <PARAM id="mseg2Random" value="83.70000457763672"/>
+  <PARAM id="mseg2Rate" value="1.099000096321106"/>
+  <PARAM id="mseg2Sync" value="0.0"/>
+  <PARAM id="mseg3Amount" value="-40.70000076293945"/>
+  <PARAM id="mseg3Destination" value="9.0"/>
+  <PARAM id="mseg3Loop" value="1.0"/>
+  <PARAM id="mseg3Offset" value="33.10000228881836"/>
+  <PARAM id="mseg3Random" value="24.10000038146973"/>
+  <PARAM id="mseg3Rate" value="11.60100078582764"/>
+  <PARAM id="mseg3Sync" value="0.0"/>
+  <PARAM id="portamento" value="0.07400000095367432"/>
+  <PARAM id="release" value="0.01000000070780516"/>
+  <PARAM id="scale" value="1.0"/>
+  <PARAM id="sustain" value="0.1032737046480179"/>
+  <PARAM id="timbre" value="0.2382455170154572"/>
+  <PARAM id="voiceMode" value="1.0"/>
+  <PARAM id="voices" value="3.0"/>
+</MacroOscState>

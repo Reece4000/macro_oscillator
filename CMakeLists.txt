@@ -18,8 +18,7 @@ endif()
 
 add_subdirectory("${JUCE_DIR}" JUCE)
 
-# Copying the plug-in into ~/Library/Audio/Plug-Ins/VST3 is the release default.
-# Test builds that must not replace the installed copy turn it off.
+# Turn this off to build and test without replacing the installed plug-in.
 option(MACRO_OSC_COPY_PLUGIN "Copy the built plug-in into the user's VST3 folder after each build" ON)
 
 juce_add_binary_data(MacroOscAssets
@@ -141,6 +140,7 @@ if (BUILD_TESTING)
     add_executable(MacroOscDspTests Tests/DspTests.cpp Tests/PolyphonyTests.cpp)
     target_include_directories(MacroOscDspTests PRIVATE Source)
     target_include_directories(MacroOscDspTests SYSTEM PRIVATE Source/ThirdParty/Mutable "${JUCE_DIR}/modules")
+    target_compile_definitions(MacroOscDspTests PRIVATE MACRO_OSC_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(MacroOscDspTests PRIVATE MacroOsc)
     add_test(NAME macro_osc_dsp COMMAND MacroOscDspTests)
 
