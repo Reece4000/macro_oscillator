@@ -69,6 +69,8 @@ cmake -S . -B build -DJUCE_DIR=/path/to/JUCE
 cmake --build build --config Release
 ```
 
+Each build also installs the plug-in in your VST3 folder. Configure with `-DMACRO_OSC_COPY_PLUGIN=OFF` to leave the installed copy alone.
+
 Run the tests with:
 
 ```sh

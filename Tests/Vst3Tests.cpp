@@ -1,8 +1,10 @@
 #include <juce_audio_processors_headless/juce_audio_processors_headless.h>
 
+#include <cmath>
 #include <iostream>
 #include <random>
 #include <stdexcept>
+#include <vector>
 
 namespace
 {
@@ -95,6 +97,54 @@ void runKeyboardSequence (juce::AudioPluginInstance& plugin, double rate, int bl
     }
     plugin.releaseResources();
 }
+
+// Sends every parameter a value anywhere in its range, as a host's automation does, so that
+// switches, choices and other stepped controls land between their steps.
+void setInBetweenValues (const juce::Array<juce::AudioProcessorParameter*>& parameters, std::mt19937& random)
+{
+    std::uniform_real_distribution<float> anywhere (0.02f, 0.98f);
+    for (auto* parameter : parameters)
+        parameter->setValueNotifyingHost (anywhere (random));
+}
+
+void runParameterRoundTrip (juce::AudioPluginInstance& plugin)
+{
+    // Leaves out the MIDI CC inputs the VST3 wrapper adds, which no state holds.
+    juce::Array<juce::AudioProcessorParameter*> parameters;
+    for (auto* parameter : plugin.getParameters())
+        if (parameter->isAutomatable())
+            parameters.add (parameter);
+
+    const auto save = [&] { juce::MemoryBlock state; plugin.getStateInformation (state); return state; };
+    const auto restore = [&] (const juce::MemoryBlock& state)
+    {
+        plugin.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+    };
+
+    std::mt19937 random (1);
+    for (int trial = 0; trial < 50; ++trial)
+    {
+        setInBetweenValues (parameters, random);
+        const auto saved = save();
+        // Until a state is restored, JUCE's host side only repeats the numbers it sent. After
+        // this it holds what the plug-in reports.
+        restore (saved);
+        std::vector<float> before;
+        for (auto* parameter : parameters)
+            before.push_back (parameter->getValue());
+
+        setInBetweenValues (parameters, random);
+        require (save() != saved, "VST3 did not receive the changed parameters");
+        restore (saved);
+
+        juce::String changed;
+        for (int i = 0; i < parameters.size(); ++i)
+            if (std::abs (parameters[i]->getValue() - before[static_cast<size_t> (i)]) > 1.0e-4f)
+                changed << " [" << parameters[i]->getName (128) << "]";
+        if (changed.isNotEmpty())
+            throw std::runtime_error ("VST3 parameters read back differently after a restore:" + changed.toStdString());
+    }
+}
 }
 
 int main (int argc, char** argv)
@@ -116,6 +166,8 @@ int main (int argc, char** argv)
                 runKeyboardSequence (*plugin, rate, block);
                 std::cout << "PASS: hosted VST3 keyboard at " << rate << " Hz / " << block << " frames\n";
             }
+        runParameterRoundTrip (*plugin);
+        std::cout << "PASS: hosted VST3 parameters read the same after a restore\n";
     }
     catch (const std::exception& error)
     {

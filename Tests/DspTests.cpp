@@ -5,7 +5,9 @@
 #include <cstring>
 #include <iostream>
 #include <new>
+#include <random>
 #include <stdexcept>
+#include <vector>
 
 using namespace macro_osc;
 namespace macro_osc { bool runPolyphonyTests(); }
@@ -254,6 +256,74 @@ void verifyState()
                  == static_cast<int> (MsegDestination::timbre), "legacy modulation destination changed");
 }
 
+// Sends every parameter a value anywhere in its range, as a host's automation does, so that
+// switches, choices and other stepped controls land between their steps.
+void setInBetweenValues (MacroOscAudioProcessor& processor, std::mt19937& random)
+{
+    std::uniform_real_distribution<float> anywhere (0.02f, 0.98f);
+    for (auto* parameter : processor.getParameters())
+        parameter->setValueNotifyingHost (anywhere (random));
+}
+
+void verifyParameterRoundTrip()
+{
+    MacroOscAudioProcessor processor;
+    const auto& parameters = processor.getParameters();
+    std::mt19937 random (1);
+    for (int trial = 0; trial < 50; ++trial)
+    {
+        setInBetweenValues (processor, random);
+        juce::MemoryBlock saved;
+        processor.getStateInformation (saved);
+        std::vector<float> before;
+        for (auto* parameter : parameters)
+            before.push_back (parameter->getValue());
+
+        setInBetweenValues (processor, random);
+        processor.setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
+
+        juce::String changed;
+        for (int i = 0; i < parameters.size(); ++i)
+            if (std::abs (parameters[i]->getValue() - before[static_cast<size_t> (i)]) > 1.0e-4f)
+                changed << " [" << parameters[i]->getName (64) << "]";
+        require (changed.isEmpty(), "parameters read back differently after a restore:" + changed.toStdString());
+    }
+}
+
+// The factory presets, and a file saved by the code that kept raw switch numbers, load as written.
+void verifySavedFiles()
+{
+    const juce::File source (MACRO_OSC_SOURCE_DIR);
+    auto files = source.getChildFile ("Presets").findChildFiles (juce::File::findFiles, false, "*.mosc");
+    require (files.size() == 4, "factory presets missing");
+    files.add (source.getChildFile ("Tests/Fixtures/saved-with-raw-switches.mosc"));
+
+    std::mt19937 random (2);
+    for (const auto& file : files)
+    {
+        const auto name = file.getFileName().toStdString();
+        const auto xml = juce::parseXML (file);
+        require (xml != nullptr, "could not read " + name);
+
+        MacroOscAudioProcessor processor;
+        setInBetweenValues (processor, random);
+        require (processor.loadPreset (file), "could not load " + name);
+        int count = 0;
+        for (const auto* saved : xml->getChildWithTagNameIterator ("PARAM"))
+        {
+            const auto id = saved->getStringAttribute ("id");
+            const auto expected = static_cast<float> (saved->getDoubleAttribute ("value"));
+            const auto* parameter = processor.getState().getParameter (id);
+            require (parameter != nullptr, name + " has an unknown parameter: " + id.toStdString());
+            require (std::abs (processor.getState().getRawParameterValue (id)->load() - expected) <= 1.0e-5f * std::max (1.0f, std::abs (expected))
+                         && std::abs (parameter->getValue() - parameter->convertTo0to1 (expected)) < 1.0e-5f,
+                     name + " did not restore " + id.toStdString());
+            ++count;
+        }
+        require (count == processor.getParameters().size(), name + " does not cover every parameter");
+    }
+}
+
 void verifyOutputSafety()
 {
     // Quiet audio passes untouched; hot audio never exceeds full scale.
@@ -440,6 +510,9 @@ int main (int argc, char** argv)
         verifyEffects();
         verifyEffectModulation();
         verifyState();
+        verifyParameterRoundTrip();
+        verifySavedFiles();
+        std::cout << "PASS: every parameter reads the same after a restore, and saved files load as written\n";
         verifyKnobGestures();
         verifyOutputSafety();
         verifyPresets();

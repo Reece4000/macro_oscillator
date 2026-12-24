@@ -18,6 +18,9 @@ endif()
 
 add_subdirectory("${JUCE_DIR}" JUCE)
 
+# Turn this off to build and test without replacing the installed plug-in.
+option(MACRO_OSC_COPY_PLUGIN "Copy the built plug-in into the user's VST3 folder after each build" ON)
+
 juce_add_binary_data(MacroOscAssets
     SOURCES
         Source/Assets/macro_oscillator_backing.png
@@ -77,7 +80,7 @@ juce_add_plugin(MacroOsc
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
-    COPY_PLUGIN_AFTER_BUILD TRUE)
+    COPY_PLUGIN_AFTER_BUILD ${MACRO_OSC_COPY_PLUGIN})
 
 target_sources(MacroOsc
     PRIVATE
@@ -137,6 +140,7 @@ if (BUILD_TESTING)
     add_executable(MacroOscDspTests Tests/DspTests.cpp Tests/PolyphonyTests.cpp)
     target_include_directories(MacroOscDspTests PRIVATE Source)
     target_include_directories(MacroOscDspTests SYSTEM PRIVATE Source/ThirdParty/Mutable "${JUCE_DIR}/modules")
+    target_compile_definitions(MacroOscDspTests PRIVATE MACRO_OSC_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(MacroOscDspTests PRIVATE MacroOsc)
     add_test(NAME macro_osc_dsp COMMAND MacroOscDspTests)
 
