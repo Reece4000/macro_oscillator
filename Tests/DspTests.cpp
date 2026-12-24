@@ -3,9 +3,13 @@
 #include "stmlib/utils/random.h"
 
 #include <cstring>
+#include <iomanip>
 #include <iostream>
 #include <new>
+#include <random>
+#include <sstream>
 #include <stdexcept>
+#include <vector>
 
 using namespace macro_osc;
 namespace macro_osc { bool runPolyphonyTests(); }
@@ -254,6 +258,84 @@ void verifyState()
                  == static_cast<int> (MsegDestination::timbre), "legacy modulation destination changed");
 }
 
+// The number a host reads back from each parameter, in the order they are declared.
+std::vector<float> hostReadings (MacroOscAudioProcessor& processor)
+{
+    std::vector<float> readings;
+    for (auto* parameter : processor.getParameters())
+        if (parameter->isAutomatable())
+            readings.push_back (parameter->getValue());
+    return readings;
+}
+
+// Sets every parameter to a value between the steps of its switch, choice, integer or
+// stepped range, the way a host sends automation.
+void setInBetweenValues (MacroOscAudioProcessor& processor, unsigned int seed)
+{
+    std::mt19937 generator (seed);
+    std::uniform_real_distribution<float> between (0.02f, 0.98f);
+    for (auto* parameter : processor.getParameters())
+        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (parameter); ranged != nullptr && ranged->isAutomatable())
+            ranged->setValueNotifyingHost (between (generator));
+}
+
+void verifyParameterRoundTrip()
+{
+    // A host reads a parameter back exactly as it was before a state was saved and restored
+    // again, however the parameters were changed in between.
+    for (unsigned int trial = 1; trial <= 6; ++trial)
+    {
+        MacroOscAudioProcessor processor;
+        setInBetweenValues (processor, 2 * trial);
+        juce::MemoryBlock saved;
+        processor.getStateInformation (saved);
+        // Restore once so the readings start from the plugin's own values.
+        processor.setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
+        const auto before = hostReadings (processor);
+
+        setInBetweenValues (processor, 2 * trial + 1);
+        processor.setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
+        const auto after = hostReadings (processor);
+
+        std::vector<juce::AudioProcessorParameter*> parameters;
+        for (auto* parameter : processor.getParameters())
+            if (parameter->isAutomatable())
+                parameters.push_back (parameter);
+        std::string unrestored;
+        for (size_t i = 0; i < parameters.size(); ++i)
+            if (! (std::abs (after[i] - before[i]) < 1.0e-4f))
+                unrestored += " [" + parameters[i]->getName (64).toStdString() + "]";
+        require (unrestored.empty(), "parameters did not read back after restore:" + unrestored);
+    }
+}
+
+// Compatibility: --write-state saves a state in this build's format; --dump-state prints what
+// a file sets, so the output of two builds can be compared.
+void writeStateFile (const juce::File& file)
+{
+    MacroOscAudioProcessor processor;
+    setInBetweenValues (processor, 7);
+    require (processor.savePreset (file), "state did not save");
+}
+
+void dumpState (const juce::File& file, const juce::File& output)
+{
+    MacroOscAudioProcessor processor;
+    require (processor.loadPreset (file), "state did not load");
+    std::ostringstream text;
+    text << std::setprecision (9);
+    for (auto* parameter : processor.getParameters())
+        text << parameter->getName (64).toStdString() << '\t' << parameter->getValue() << '\t'
+             << parameter->getCurrentValueAsText().toStdString() << '\n';
+    for (int slot = 0; slot < kMsegSlotCount; ++slot)
+        text << "MSEG " << slot + 1 << " points " << MsegShape::serialise (processor.getMsegPoints (slot)).toStdString() << '\n';
+    juce::MemoryBlock block;
+    processor.getStateInformation (block);
+    if (auto xml = juce::AudioProcessor::getXmlFromBinary (block.getData(), static_cast<int> (block.getSize())))
+        text << xml->toString().toStdString();
+    require (output.replaceWithText (juce::String (text.str())), "dump did not save");
+}
+
 void verifyOutputSafety()
 {
     // Quiet audio passes untouched; hot audio never exceeds full scale.
@@ -428,6 +510,16 @@ int main (int argc, char** argv)
     {
         if (argc == 2 && juce::String (argv[1]) == "--polyphony")
             return runPolyphonyTests() ? 0 : 1;
+        if (argc == 3 && juce::String (argv[1]) == "--write-state")
+        {
+            writeStateFile (juce::File (argv[2]));
+            return 0;
+        }
+        if (argc == 4 && juce::String (argv[1]) == "--dump-state")
+        {
+            dumpState (juce::File (argv[2]), juce::File (argv[3]));
+            return 0;
+        }
         if ((argc == 3 || argc == 4) && (juce::String (argv[1]) == "--snapshot" || juce::String (argv[1]) == "--snapshot-default"))
         {
             captureEditor (juce::File (argv[2]), juce::String (argv[1]) == "--snapshot-default",
@@ -440,6 +532,8 @@ int main (int argc, char** argv)
         verifyEffects();
         verifyEffectModulation();
         verifyState();
+        verifyParameterRoundTrip();
+        std::cout << "PASS: every parameter reads back what it read before a state was saved and restored\n";
         verifyKnobGestures();
         verifyOutputSafety();
         verifyPresets();

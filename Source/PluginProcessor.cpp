@@ -3,6 +3,7 @@
 #include "PluginEditor.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 
 namespace macro_osc
@@ -20,6 +21,49 @@ juce::NormalisableRange<float> skewedRange (float start, float end, float interv
 {
     return "msegPoints" + juce::String (juce::jlimit (0, kMsegSlotCount - 1, slotIndex) + 1);
 }
+
+// An on/off switch that keeps the value it snaps to. JUCE's AudioParameterBool keeps the raw
+// number a host sends, so a host that sends 0.31 reads 0.31 until a state is restored, and
+// then reads 0. Every other parameter type here already keeps its snapped value.
+class SwitchParameter final : public juce::RangedAudioParameter
+{
+public:
+    SwitchParameter (const juce::ParameterID& parameterID, const juce::String& name, bool defaultOn)
+        : RangedAudioParameter (parameterID, name),
+          defaultValue (defaultOn ? 1.0f : 0.0f),
+          value (defaultValue)
+    {
+    }
+
+    const juce::NormalisableRange<float>& getNormalisableRange() const override { return range; }
+    float getValue() const override { return value.load(); }
+    void setValue (float newValue) override { value.store (newValue >= 0.5f ? 1.0f : 0.0f); }
+    float getDefaultValue() const override { return defaultValue; }
+    bool isDiscrete() const override { return true; }
+    bool isBoolean() const override { return true; }
+
+    juce::String getText (float normalisedValue, int) const override
+    {
+        return normalisedValue >= 0.5f ? TRANS ("On") : TRANS ("Off");
+    }
+
+    float getValueForText (const juce::String& text) const override
+    {
+        static const juce::StringArray onStrings { TRANS ("on"), TRANS ("yes"), TRANS ("true") };
+        static const juce::StringArray offStrings { TRANS ("off"), TRANS ("no"), TRANS ("false") };
+        const auto lowercase = text.toLowerCase();
+        if (onStrings.contains (lowercase))
+            return 1.0f;
+        if (offStrings.contains (lowercase))
+            return 0.0f;
+        return text.getIntValue() != 0 ? 1.0f : 0.0f;
+    }
+
+private:
+    const juce::NormalisableRange<float> range { 0.0f, 1.0f, 1.0f };
+    const float defaultValue;
+    std::atomic<float> value;
+};
 } // namespace
 
 juce::StringArray braidsModelNames()
@@ -395,7 +439,7 @@ MacroOscAudioProcessor::APVTS::ParameterLayout MacroOscAudioProcessor::createPar
         juce::ParameterID { ParamIDs::fine, 1 }, "Detune", juce::NormalisableRange<float> { -1.0f, 1.0f, 0.001f }, 0.0f));
     layout.add (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { ParamIDs::portamento, 1 }, "Portamento", skewedRange (0.0f, 2.0f, 0.001f, 0.35f), 0.0f));
-    layout.add (std::make_unique<juce::AudioParameterBool> (
+    layout.add (std::make_unique<SwitchParameter> (
         juce::ParameterID { ParamIDs::scale, 1 }, "Scale", true));
     layout.add (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { ParamIDs::attack, 1 }, "Attack", skewedRange (0.0f, 10.0f, 0.001f, 0.35f), 0.0f));
@@ -428,11 +472,11 @@ MacroOscAudioProcessor::APVTS::ParameterLayout MacroOscAudioProcessor::createPar
             "MSEG " + juce::String (slot + 1) + " Rate",
             skewedRange (0.05f, 16.0f, 0.001f, 0.35f),
             1.0f));
-        layout.add (std::make_unique<juce::AudioParameterBool> (
+        layout.add (std::make_unique<SwitchParameter> (
             juce::ParameterID { ParamIDs::msegLoop[static_cast<size_t> (slot)], 1 },
             "MSEG " + juce::String (slot + 1) + " Loop",
             true));
-        layout.add (std::make_unique<juce::AudioParameterBool> (
+        layout.add (std::make_unique<SwitchParameter> (
             juce::ParameterID { ParamIDs::msegSync[static_cast<size_t> (slot)], 1 },
             "MSEG " + juce::String (slot + 1) + " Sync",
             false));

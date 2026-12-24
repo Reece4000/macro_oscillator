@@ -1,8 +1,11 @@
 #include <juce_audio_processors_headless/juce_audio_processors_headless.h>
 
+#include <cmath>
 #include <iostream>
 #include <random>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace
 {
@@ -95,6 +98,64 @@ void runKeyboardSequence (juce::AudioPluginInstance& plugin, double rate, int bl
     }
     plugin.releaseResources();
 }
+
+// Sets every parameter to a value between the steps of its switch, choice, integer or
+// stepped range, the way a host sends automation.
+// The parameters the plug-in declares, leaving out the MIDI CC controls the VST3 wrapper adds.
+// This is the set pluginval checks.
+std::vector<juce::AudioProcessorParameter*> automatableParameters (juce::AudioPluginInstance& plugin)
+{
+    std::vector<juce::AudioProcessorParameter*> parameters;
+    for (auto* parameter : plugin.getParameters())
+        if (parameter->isAutomatable())
+            parameters.push_back (parameter);
+    return parameters;
+}
+
+void setInBetweenValues (juce::AudioPluginInstance& plugin, unsigned int seed)
+{
+    std::mt19937 generator (seed);
+    std::uniform_real_distribution<float> between (0.02f, 0.98f);
+    for (auto* parameter : automatableParameters (plugin))
+        parameter->setValueNotifyingHost (between (generator));
+}
+
+// What the host reads back from each parameter, in the order they are declared.
+std::vector<float> hostReadings (juce::AudioPluginInstance& plugin)
+{
+    std::vector<float> readings;
+    for (auto* parameter : automatableParameters (plugin))
+        readings.push_back (parameter->getValue());
+    return readings;
+}
+
+void runParameterRoundTrip (juce::AudioPluginInstance& plugin)
+{
+    // The host saves, changes every parameter, restores, and reads each one back. Each reading
+    // must match what it was before the change, the way pluginval checks it.
+    for (unsigned int trial = 1; trial <= 6; ++trial)
+    {
+        setInBetweenValues (plugin, 2 * trial);
+        juce::MemoryBlock saved;
+        plugin.getStateInformation (saved);
+        // Hosted parameters report the last value the host sent until a state is restored,
+        // so restore once to read the plug-in's own values.
+        plugin.setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
+        const auto before = hostReadings (plugin);
+
+        setInBetweenValues (plugin, 2 * trial + 1);
+        plugin.setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
+        const auto after = hostReadings (plugin);
+
+        const auto parameters = automatableParameters (plugin);
+        std::string unrestored;
+        for (int i = 0; i < parameters.size(); ++i)
+            if (! (std::abs (after[static_cast<size_t> (i)] - before[static_cast<size_t> (i)]) < 1.0e-4f))
+                unrestored += " [" + std::string (parameters[i]->getName (128).toRawUTF8()) + "]";
+        if (! unrestored.empty())
+            throw std::runtime_error ("hosted parameters did not read back after restore:" + unrestored);
+    }
+}
 }
 
 int main (int argc, char** argv)
@@ -116,6 +177,10 @@ int main (int argc, char** argv)
                 runKeyboardSequence (*plugin, rate, block);
                 std::cout << "PASS: hosted VST3 keyboard at " << rate << " Hz / " << block << " frames\n";
             }
+        auto stateInstance = format.createInstanceFromDescription (*descriptions[0], 48000.0, 512, error);
+        if (! stateInstance) throw std::runtime_error (error.toStdString());
+        runParameterRoundTrip (*stateInstance);
+        std::cout << "PASS: hosted VST3 parameters read back after save and restore\n";
     }
     catch (const std::exception& error)
     {
